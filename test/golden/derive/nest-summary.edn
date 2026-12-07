@@ -1,0 +1,14 @@
+{:empty {:kinds {:system 1}, :names (), :contains 0},
+ :one-ns
+ {:kinds {:system 1, :container 1, :component 1},
+  :names ("a.b" "a.b.c"),
+  :contains 2},
+ :two-roots
+ {:kinds {:system 1, :container 2, :component 3},
+  :names
+  ("acme.billing"
+   "acme.billing.api"
+   "acme.orders"
+   "acme.orders.core"
+   "acme.orders.db"),
+  :contains 5}}
