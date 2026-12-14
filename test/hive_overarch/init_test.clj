@@ -77,3 +77,79 @@
           h     (cli/make-handler {:arch-list (get-in table ["arch-list" :handler])})]
       (h {:command "arch-list" :scope "hive-overarch"})
       (is (= [[:list "hive-overarch"]] @calls)))))
+
+;; ---- scope on the command table ----
+
+(defn- tmp-dir []
+  (str (java.nio.file.Files/createTempDirectory
+        "ov-scope" (make-array java.nio.file.attribute.FileAttribute 0))))
+
+(defn- monorepo!
+  "Write a root with one deps.edn project dir per name -> the root path."
+  [names]
+  (let [root (tmp-dir)]
+    (doseq [n names]
+      (let [d (java.io.File. root n)]
+        (.mkdirs d)
+        (spit (java.io.File. d "deps.edn") "{:deps {}}")))
+    root))
+
+(defn- emitted-model-text [out]
+  (slurp (str out "/ecosystem-full/model.edn")))
+
+(deftest eco-emit-honours-scope
+  (let [root (monorepo! ["alpha" "beta" "gamma"])]
+    (testing "a scope restricts the emitted model to the named project"
+      (let [out (tmp-dir)
+            res (:out (invoke "arch-eco-emit" {:root root :out out :scope "alpha"}))
+            txt (emitted-model-text out)]
+        (is (not (re-find #"ERROR" res)) res)
+        (is (re-find #"alpha" txt))
+        (is (not (re-find #"beta|gamma" txt)))))
+    (testing "a comma list names several projects"
+      (let [out (tmp-dir)
+            _   (invoke "arch-eco-emit" {:root root :out out :scope "alpha, gamma"})
+            txt (emitted-model-text out)]
+        (is (re-find #"alpha" txt))
+        (is (re-find #"gamma" txt))
+        (is (not (re-find #"beta" txt)))))
+    (testing "no scope still emits the whole monorepo"
+      (let [out (tmp-dir)
+            _   (invoke "arch-eco-emit" {:root root :out out})
+            txt (emitted-model-text out)]
+        (is (every? #(re-find (re-pattern %) txt) ["alpha" "beta" "gamma"]))))
+    (testing "string keys reach the handler too"
+      (let [out (tmp-dir)
+            _   (invoke "arch-eco-emit" {"root" root "out" out "scope" "beta"})
+            txt (emitted-model-text out)]
+        (is (re-find #"beta" txt))
+        (is (not (re-find #"alpha|gamma" txt)))))))
+
+(deftest eco-emit-refuses-a-scope-that-names-no-project
+  (let [root (monorepo! ["alpha"])
+        out  (tmp-dir)
+        res  (:out (invoke "arch-eco-emit" {:root root :out out :scope "funeraria"}))]
+    (is (re-find #"scope/no-projects" res))
+    (is (re-find #"funeraria" res))
+    (is (not (.exists (java.io.File. (str out "/ecosystem-full/model.edn"))))
+        "nothing is written for an unmatched scope")))
+
+(deftest scope-is-declared-on-both-commands
+  (let [table (init/command-table (delay nil))]
+    (is (contains? (get-in table ["arch-eco-emit" :params]) "scope"))
+    (is (contains? (get-in table ["arch-snapshot" :params]) "scope"))
+    (is (contains? (get-in table ["arch-snapshot" :params]) "subtree"))))
+
+(deftest snapshot-passes-subtree-to-derivation
+  (let [opts (atom nil)
+        sys  (orch/->OverarchSystem
+              (reify p/IModelSource
+                (derive-model [_ scope o] (reset! opts o) (r/ok {:scope scope})))
+              (reify p/IModelStore
+                (put-snapshot [_ model] (r/ok {:scope (:scope model)})))
+              nil nil nil)
+        h    (get-in (init/command-table (delay sys)) ["arch-snapshot" :handler])]
+    (h {:scope "funeraria" :subtree "true"})
+    (is (= {:subtree? true} @opts))
+    (h {:scope "funeraria"})
+    (is (= {} @opts))))

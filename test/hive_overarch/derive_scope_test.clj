@@ -143,3 +143,18 @@
   (testing "without hive-carto on the classpath the scope comes back unchanged"
     (when-not (hive/available? 'hive-carto.cartography.scope/canonical-pid)
       (is (= "/w/x" (hive/canonical-scope "/w/x"))))))
+
+(deftest unbounded-refusal-names-the-bounded-form
+  (let [src (carto/carto-source (capturing-clusterer (atom nil)) (ports (atom [])))
+        res (p/derive-model src nil {})]
+    (is (= :scope/unbounded (:error res)))
+    (is (re-find #"subtree=true" (str (:hint res))))))
+
+(deftest a-scope-carto-holds-nothing-for-is-refused-not-an-empty-model
+  (testing "a product scope that is no indexed project answers :scope/empty, naming subtree"
+    (let [empty-ports (assoc (ports (atom [])) :qns (fn [_] (r/ok [])))
+          src         (carto/carto-source (capturing-clusterer (atom nil)) empty-ports)
+          res         (p/derive-model src "funeraria" {})]
+      (is (= :scope/empty (:error res)))
+      (is (= "funeraria" (:scope res)))
+      (is (re-find #"subtree=true" (str (:hint res)))))))

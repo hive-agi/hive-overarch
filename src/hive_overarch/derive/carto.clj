@@ -103,6 +103,9 @@
 (defn- blank-scope? [s]
   (or (nil? s) (and (string? s) (str/blank? s))))
 
+(def ^:private unbounded-hint
+  "scope names a project (id, alias or path); add subtree=true to include its HCR descendants")
+
 (defn scope-plan
   "Pure given its ports. Resolve the caller's raw scope (project-id | path |
    alias) into the bounded set derivation may read ->
@@ -117,10 +120,10 @@
    indexed workspace."
   [{:keys [canonical descendants]} scope {:keys [subtree?]}]
   (if (blank-scope? scope)
-    (r/err :scope/unbounded {:scope scope})
+    (r/err :scope/unbounded {:scope scope :hint unbounded-hint})
     (let [pid (canonical scope)]
       (if (blank-scope? pid)
-        (r/err :scope/unbounded {:scope scope})
+        (r/err :scope/unbounded {:scope scope :hint unbounded-hint})
         (if subtree?
           (r/let-ok [kids (descendants pid)]
             (r/ok {:pid pid :scopes (into [pid] (sort (remove #{pid} kids)))}))
@@ -158,6 +161,15 @@
                        qn-list   (vec (keep :qn (rows-in-scope canonical (set scopes) qn-rows)))
                        edges     (qn-edges callees qn-list scopes)
                        graph     {:nodes (set qn-list) :edges edges}]
+                 _        (if (empty? qn-list)
+                            (r/err :scope/empty
+                                   {:scope scope
+                                    :pid   pid
+                                    :read  scopes
+                                    :hint  (str "carto holds no forms for " (pr-str scopes)
+                                                "; a multi-project scope is bounded with "
+                                                "subtree=true (the scope plus its HCR descendants)")})
+                            (r/ok nil))
                  clusters (p/cluster-graph clusterer graph
                                            {:min-size (:min-size opts 3)
                                             :max-size (:max-size opts 12)})]
