@@ -33,12 +33,28 @@
               {:path    (str path)
                :explain (mc/explain s/EcoConfig config)})))))
 
+(defn restrict-to-members
+  "EcosystemFacts -> Result<EcosystemFacts> keeping only the projects whose
+   name is in `members` (a set of names). nil `members` keeps everything. A
+   restriction that leaves no project is :scope/no-projects, not an empty
+   model: an empty ecosystem is never what a caller who named a scope wanted."
+  [facts members scope]
+  (if (nil? members)
+    (r/ok facts)
+    (let [kept (filterv #(contains? members (:name %)) (:projects facts))]
+      (if (empty? kept)
+        (r/err :scope/no-projects {:scope   scope
+                                   :members (vec (sort members))
+                                   :root    (:root facts)})
+        (r/ok (assoc facts :projects kept))))))
+
 (defrecord EcosystemSource [fs config]
   p/IModelSource
   (derive-model [_ scope opts]
     (let [cfg (or (:config opts) config {})]
       (r/let-ok [facts (probe/collect-facts scope (cond-> {:config cfg}
-                                                    fs (assoc :fs fs)))]
+                                                    fs (assoc :fs fs)))
+                 facts (restrict-to-members facts (:members opts) (:scope opts))]
         (r/ok (eco/facts->model
                facts
                {:config cfg

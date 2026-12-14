@@ -8,6 +8,7 @@
    re-resolves contributions per call, so commands surface live without a
    one-shot boot-time tool registration."
   (:require [clojure.edn :as edn]
+            [clojure.string :as str]
             [hive-overarch.derive.ecosystem :as eco-source]
             [hive-overarch.ecosystem.emit :as eco-emit]
             [hive-overarch.orchestrator :as orch]
@@ -61,12 +62,44 @@
       (eco-source/load-config path)
       (r/ok {}))))
 
+(defn- scope-names
+  "Raw scope param -> vector of project names (comma separated), [] when blank."
+  [scope]
+  (if (and (string? scope) (not (str/blank? scope)))
+    (into [] (comp (map str/trim) (remove str/blank?)) (str/split scope #","))
+    []))
+
+(defn- scope-members
+  "Scope param -> set of project names the ecosystem model is restricted to,
+   or nil when no scope was given (the whole monorepo). Each named project
+   joins with its HCR descendants when the project tree is reachable."
+  [scope]
+  (when-let [names (seq (scope-names scope))]
+    (into #{}
+          (mapcat (fn [n]
+                    (let [kids (hive/descendant-ids n)]
+                      (cons n (when (r/ok? kids) (:ok kids))))))
+          names)))
+
+(defn- scope-out-dir
+  "Output dir: the explicit `out`, else models/<scope> for a scoped emit so it
+   never overwrites the unscoped ecosystem model in models/."
+  [{:keys [out scope]}]
+  (or out
+      (if-let [names (seq (scope-names scope))]
+        (str "models/" (str/join "+" names))
+        "models")))
+
 (defn- h-eco-emit [sys params]
   (result->str
    (r/let-ok [config  (eco-config params)
+              :let    [members (scope-members (:scope params))]
               model   (p/derive-model (eco-source/ecosystem-source {:config config})
-                                      (:root params) {})
-              emitted (eco-emit/emit! model (or (:out params) "models"))]
+                                      (:root params)
+                                      (cond-> {}
+                                        members (assoc :members members
+                                                       :scope   (:scope params))))
+              emitted (eco-emit/emit! model (scope-out-dir params))]
      (if (contains? #{"true" "1" true} (:persist params))
        (r/map-ok (p/put-snapshot (:store sys) model)
                  (fn [ref] (assoc emitted :snapshot (into {} ref))))
@@ -87,7 +120,9 @@
   (let [bind (partial bind-handler system-ref)]
     {"arch-snapshot" {:handler     (bind h-snapshot)
                       :params      {"scope" {:type "string"
-                                             :description "Project scope/id (or path) to derive the model from"}}
+                                             :description "Project scope/id (or path) to derive the model from"}
+                                    "subtree" {:type "string"
+                                               :description "\"true\" to include the scope's HCR descendant projects (a multi-repo product scope)"}}
                       :description "Derive a C4 architecture snapshot from carto and persist it"}
      "arch-render"   {:handler     (bind h-render)
                       :params      {"scope"  {:type "string" :description "Project scope (or path)"}
@@ -104,7 +139,9 @@
                       :params      {"scope" {:type "string" :description "Project scope (or path)"}}
                       :description "List persisted C4 architecture snapshots for a scope"}
      "arch-eco-emit" {:handler     (bind h-eco-emit)
-                      :params      {"root"       {:type "string"
+                      :params      {"scope"      {:type "string"
+                                                  :description "Project name(s), comma separated, to restrict the ecosystem model to (each joins its HCR descendants); omit for the whole monorepo. A scoped emit writes to models/<scope> unless out is given"}
+                                    "root"       {:type "string"
                                                   :description "Monorepo root to probe (deps.edn graph, git remotes, addon manifests)"}
                                     "out"        {:type "string"
                                                   :description "Output dir for Overarch model dirs (default: models)"}
