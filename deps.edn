@@ -1,7 +1,7 @@
 {:paths ["src" "resources"]
 
  :deps
- {org.clojure/clojure {:mvn/version "1.12.6"}
+ {org.clojure/clojure {:mvn/version "1.12.8"}
 
   ;; hive-addon: the IAddon contract this addon implements. Depending on the
   ;; contract lib rather than on a host namespace is what lets any host,
@@ -33,7 +33,7 @@
 
   ;; malli — schema layer for the ecosystem value objects (self-contained; no
   ;; hive-spi). House pin: 0.20.1.
-  metosin/malli {:mvn/version "0.20.3"}}
+  metosin/malli {:mvn/version "0.20.4"}}
 
  :aliases
  {
